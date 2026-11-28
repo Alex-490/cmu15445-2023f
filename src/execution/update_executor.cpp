@@ -10,6 +10,8 @@
 //
 //===----------------------------------------------------------------------===//
 #include <memory>
+#include <optional>
+#include <vector>
 
 #include "execution/executors/update_executor.h"
 
@@ -23,59 +25,50 @@ UpdateExecutor::UpdateExecutor(ExecutorContext *exec_ctx, const UpdatePlanNode *
 
 void UpdateExecutor::Init() {
   child_executor_->Init();
+
   table_info_=exec_ctx_->GetCatalog()->GetTable(plan_->GetTableOid());
-  index_infos_=exec_ctx_->GetCatalog()->GetTableIndexes(table_info_->name_);  
-  //throw NotImplementedException("UpdateExecutor is not implemented");
+  tableHeap_=table_info_->table_.get();
+
+  is_called_=false;
 }
 
 auto UpdateExecutor::Next(Tuple *tuple, RID *rid) -> bool {
-  if(has_done_)  return false;
+  if(is_called_)  return false;
   
-  int count=0;
-  Tuple old_tuple;
-  RID old_rid;
+  //child里得到的旧tuple一个个通过plan_里的target_expressions_计算得到新tuple，同时还得到旧的RID
+  //如果tableHeap_里有旧的RID就先把旧tuple标记为is_deleted_，再插入新tuple，tableHeap_返回得到新的RID
+  //统计更新行数返回
 
-  while(child_executor_->Next(&old_tuple,&old_rid)){
-    auto old_meta=table_info_->table_->GetTupleMeta(old_rid);
-    old_meta.is_deleted_=true;
-    table_info_->table_->UpdateTupleMeta(old_meta,old_rid);
+  Tuple oldTuple;
+  RID oldRID;
+  int32_t cnt=0;
+
+  while(child_executor_->Next(&oldTuple,&oldRID)){
+    //用旧tuple生成新tuple
+    std::vector<Value> v;
+  
+    for(const auto &expr:plan_->target_expressions_){
+      v.emplace_back(expr->Evaluate(&oldTuple,table_info_->schema_));
+    }
+
+    Tuple newTuple{v,&table_info_->schema_};
     
-    std::vector<Value> values;
-    for(auto &expr:plan_->target_expressions_){
-      values.emplace_back(expr->Evaluate(&old_tuple,child_executor_->GetOutputSchema()));
+    //更新旧tuple的meta
+    auto oldMeta=tableHeap_->GetTupleMeta(oldRID);
+    oldMeta.is_deleted_=true;
+    tableHeap_->UpdateTupleMeta(oldMeta,oldRID);
+
+    //插入新tuple
+    TupleMeta newMeta{0,false};
+    std::optional<RID> newRid=tableHeap_->InsertTuple(newMeta,newTuple,exec_ctx_->GetLockManager(),exec_ctx_->GetTransaction(),table_info_->oid_);
+    if(newRid.has_value()){
+      ++cnt;
     }
-
-    Tuple new_tuple=Tuple(values,&table_info_->schema_);
-    TupleMeta new_meta{0,false};
-    auto new_rid=table_info_->table_->InsertTuple(new_meta,new_tuple);
-    BUSTUB_ASSERT(new_rid.has_value(),"Update failed");
-
-    for(auto* index_info:index_infos_){
-      index_info->index_->DeleteEntry(
-        old_tuple.KeyFromTuple(
-          table_info_->schema_,
-          index_info->key_schema_,
-          index_info->index_->GetKeyAttrs()),
-        old_rid,
-        exec_ctx_->GetTransaction());
-
-      index_info->index_->InsertEntry(
-        new_tuple.KeyFromTuple(
-            table_info_->schema_,
-            index_info->key_schema_,
-            index_info->index_->GetKeyAttrs()),
-        new_rid.value(),
-        exec_ctx_->GetTransaction());
-    }
-
-    ++count;
   }
 
-  std::vector<Value> ret;
-  ret.emplace_back(INTEGER,count);
-  *tuple=Tuple(ret,&GetOutputSchema());
-
-  has_done_=true;
+  is_called_=true;
+  std::vector<Value> vet{Value{TypeId::INTEGER,cnt}};
+  *tuple=Tuple{vet,&GetOutputSchema()};
   return true;
 }
 

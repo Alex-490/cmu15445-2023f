@@ -22,36 +22,30 @@ DeleteExecutor::DeleteExecutor(ExecutorContext *exec_ctx, const DeletePlanNode *
 
 void DeleteExecutor::Init() {
     child_executor_->Init();
-    table_info_=exec_ctx_->GetCatalog()->GetTable(plan_->table_oid_);
-    index_infos_=exec_ctx_->GetCatalog()->GetTableIndexes(table_info_->name_);
-    //throw NotImplementedException("DeleteExecutor is not implemented");
+    is_called_=false;
+    auto tableInfo=exec_ctx_->GetCatalog()->GetTable(plan_->GetTableOid());
+    tableHeap_=tableInfo->table_.get();
 }
 
 auto DeleteExecutor::Next(Tuple *tuple, RID *rid) -> bool {
-    if(has_done_)    return false;
+    if(is_called_)  return false;
 
-    int count=0;
-    Tuple child_tuple;
-    RID child_rid;
-    
-    while(child_executor_->Next(&child_tuple,&child_rid)){
-        auto meta=table_info_->table_->GetTupleMeta(child_rid);
-        meta.is_deleted_=true;
-        table_info_->table_->UpdateTupleMeta(meta,child_rid);
+    //从child里面获取目标RID，将tableheap里面对应tuple的meta里的is_deleted_改为true
+    RID oldRid;
+    Tuple oldTuple;
+    int32_t cnt=0;
 
-        for(auto *index_info:index_infos_){
-            index_info->index_->DeleteEntry(
-                child_tuple.KeyFromTuple(table_info_->schema_,index_info->key_schema_,index_info->index_->GetKeyAttrs()),
-                child_rid,exec_ctx_->GetTransaction());
-        }
-        count++;
+    while(child_executor_->Next(&oldTuple,&oldRid)){
+        auto oldMeta=tableHeap_->GetTupleMeta(oldRid);
+        oldMeta.is_deleted_=true;
+        tableHeap_->UpdateTupleMeta(oldMeta,oldRid);
+
+        ++cnt;
     }
-    
-    std::vector<Value> ret;
-    ret.emplace_back(INTEGER,count);
-    *tuple=Tuple(ret,&GetOutputSchema());
 
-    has_done_=true;
+    is_called_=true;
+    std::vector<Value> vet{Value{TypeId::INTEGER,cnt}};
+    *tuple=Tuple{vet,&GetOutputSchema()};
     return true;
 }
 
