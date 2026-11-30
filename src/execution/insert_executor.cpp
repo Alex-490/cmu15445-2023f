@@ -28,6 +28,8 @@ void InsertExecutor::Init() {
     tableHeap_=tableInfo_->table_.get();
 
     is_called_=false;
+    txn_=exec_ctx_->GetTransaction();
+    tmpTs_=txn_->GetTransactionTempTs();
 }
 
 /*
@@ -50,13 +52,14 @@ auto InsertExecutor::Next(Tuple *tuple, RID *rid) -> bool {
     //把child里的tuple插入到plan_指向的table里面并计数
     Tuple targetTuple;
     RID targetRid;
-    TupleMeta meta{0,false};
+    TupleMeta meta{tmpTs_,false};
     int32_t cnt=0;
     
     while(child_executor_->Next(&targetTuple,&targetRid)){
         std::optional<RID> insertRid=tableHeap_->InsertTuple(meta,targetTuple,exec_ctx_->GetLockManager(),exec_ctx_->GetTransaction(),tableInfo_->oid_);
         if(insertRid.has_value()){
             cnt++;    
+            txn_->AppendWriteSet(plan_->GetTableOid(),*insertRid);
         }
     }
 
@@ -65,6 +68,7 @@ auto InsertExecutor::Next(Tuple *tuple, RID *rid) -> bool {
     //Value v(INTEGER,cnt);
     std::vector<Value> vet{Value{TypeId::INTEGER,cnt}};
     *tuple=Tuple{vet,&GetOutputSchema()};
+
     return true;
 }
 

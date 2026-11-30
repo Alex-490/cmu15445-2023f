@@ -64,6 +64,8 @@ class InsertExecutor : public AbstractExecutor {
   bool is_called_;//标志位，防止执行完又执行一次
   TableInfo* tableInfo_;
   TableHeap* tableHeap_;
+  //timestamp_t readTs_;//事务的read时间戳
+  timestamp_t tmpTs_;//事务临时时间戳
 };
 
 }  // namespace bustub
