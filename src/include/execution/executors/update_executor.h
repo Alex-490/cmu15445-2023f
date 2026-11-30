@@ -73,5 +73,8 @@ class UpdateExecutor : public AbstractExecutor {
 
   bool is_called_;
   TableHeap* tableHeap_;
+  std::vector<std::pair<Tuple,RID>> data_;
+  TransactionManager* tm_;
+  Transaction* trans_;
 };
 }  // namespace bustub

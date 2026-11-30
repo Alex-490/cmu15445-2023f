@@ -20,6 +20,7 @@
 #include "execution/executors/abstract_executor.h"
 #include "execution/plans/delete_plan.h"
 #include "storage/table/tuple.h"
+#include "src/include/concurrency/transaction_manager.h"
 
 namespace bustub {
 
@@ -64,5 +65,8 @@ class DeleteExecutor : public AbstractExecutor {
 
   bool is_called_;
   TableHeap* tableHeap_;
+  Transaction* trans_;
+  TransactionManager* tm_;
+  timestamp_t readTs_;//此事务可见时间戳（读时间戳）
 };
 }  // namespace bustub
